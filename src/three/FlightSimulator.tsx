@@ -361,6 +361,7 @@ export function FlightSimulator() {
   }, [toggleShiftLock]);
 
   const bindTouchKey = (key: FlightKey) => ({
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
     onPointerDown: (e: React.PointerEvent) => {
       e.preventDefault();
       keyState.current.add(key);

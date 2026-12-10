@@ -763,6 +763,9 @@ input[type='range'] {
   display: grid;
   place-items: center;
   touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   cursor: pointer;
 }
 
