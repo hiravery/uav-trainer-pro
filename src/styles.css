@@ -846,7 +846,7 @@ input[type='range'] {
   100% { background-position: 0 12px; }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 960px), (max-height: 540px) {
   .hud-btn {
     padding: 6px 10px;
     font-size: 0.76rem;
