@@ -624,7 +624,7 @@ input[type='range'] {
 }
 
 /* Mobile / Tablet Landscape responsiveness */
-@media (max-width: 920px), (max-height: 540px) {
+@media (max-width: 960px), (max-height: 560px) {
   .brand-sub {
     display: none;
   }
@@ -876,7 +876,7 @@ input[type='range'] {
 
 
 /* Full Mobile Adaptation for Workbench, Diagnostics & Preflight (<= 768px) */
-@media (max-width: 768px) {
+@media (max-width: 960px), (max-height: 560px) {
   .top-nav {
     flex-wrap: wrap;
     gap: 8px;
