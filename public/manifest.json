@@ -1,0 +1,9 @@
+{
+  "name": "AERO-LAB — Тренажёр БПЛА",
+  "short_name": "AERO-LAB",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#090e17",
+  "theme_color": "#090e17"
+}
