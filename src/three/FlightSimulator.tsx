@@ -665,26 +665,35 @@ export function FlightSimulator() {
       }}
     >
       <div className="flight-hud-top">
-        <div className="hud-panel telemetry-strip">
-          <div className="telemetry-item">
-            <span className="telemetry-label">Высота</span>
-            <span className="telemetry-val">{telemetry.altitude} м</span>
+        <div
+          style={{
+            display: 'inline-flex',
+            gap: '12px',
+            padding: '6px 12px',
+            alignItems: 'center',
+            background: 'rgba(15, 23, 36, 0.84)',
+            border: '1px solid rgba(122, 141, 166, 0.25)',
+            borderRadius: '10px',
+            backdropFilter: 'blur(10px)'
+          }}
+        >
+          <div className="telemetry-item" style={{ minWidth: 'auto' }}>
+            <span className="telemetry-label" style={{ fontSize: '0.62rem' }}>Высота</span>
+            <span className="telemetry-val" style={{ fontSize: '0.82rem' }}>{telemetry.altitude} м</span>
           </div>
-          <div className="telemetry-item">
-            <span className="telemetry-label">Скорость</span>
-            <span className="telemetry-val">{telemetry.speed} м/с</span>
+          <div className="telemetry-item" style={{ minWidth: 'auto' }}>
+            <span className="telemetry-label" style={{ fontSize: '0.62rem' }}>Скорость</span>
+            <span className="telemetry-val" style={{ fontSize: '0.82rem' }}>{telemetry.speed} м/с</span>
           </div>
-          <div className="telemetry-item">
-            <span className="telemetry-label">Заряд</span>
-            <span className="telemetry-val">{telemetry.battery}%</span>
+          <div className="telemetry-item" style={{ minWidth: 'auto' }}>
+            <span className="telemetry-label" style={{ fontSize: '0.62rem' }}>Заряд</span>
+            <span className="telemetry-val" style={{ fontSize: '0.82rem' }}>{telemetry.battery}%</span>
           </div>
-          <div className="telemetry-item">
-            <span className="telemetry-label">Ворота</span>
-            <span className="telemetry-val">{progress}/8</span>
+          <div className="telemetry-item" style={{ minWidth: 'auto' }}>
+            <span className="telemetry-label" style={{ fontSize: '0.62rem' }}>Ворота</span>
+            <span className="telemetry-val" style={{ fontSize: '0.82rem' }}>{progress}/8</span>
           </div>
         </div>
-
-        <div className="hud-panel flight-notice">{notice}</div>
 
         <div
           style={{
@@ -698,13 +707,13 @@ export function FlightSimulator() {
           <div
             style={{
               display: 'inline-flex',
-              gap: '3px',
-              padding: '3px',
+              gap: '2px',
+              padding: '2px',
               alignItems: 'center',
-              height: '32px',
+              height: '26px',
               background: 'rgba(15, 23, 36, 0.84)',
               border: '1px solid rgba(122, 141, 166, 0.25)',
-              borderRadius: '10px',
+              borderRadius: '8px',
               backdropFilter: 'blur(10px)'
             }}
           >
@@ -713,7 +722,7 @@ export function FlightSimulator() {
                 key={tod}
                 type="button"
                 className={`hud-btn ${timeOfDay === tod ? 'primary' : ''}`}
-                style={{ padding: '2px 7px', fontSize: '0.68rem', height: '24px', borderRadius: '7px' }}
+                style={{ padding: '1px 5px', fontSize: '0.62rem', height: '20px', borderRadius: '5px' }}
                 onClick={() => setTimeOfDay(tod)}
               >
                 {tod === 'day' ? 'День' : tod === 'evening' ? 'Вечер' : 'Ночь'}
