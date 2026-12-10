@@ -875,8 +875,8 @@ input[type='range'] {
 }
 
 
-/* Full Mobile Adaptation for Workbench, Diagnostics & Preflight (<= 768px) */
-@media (max-width: 960px), (max-height: 560px) {
+/* Full Mobile Adaptation for Workbench, Diagnostics & Preflight (portrait only) */
+@media (max-width: 600px) and (orientation: portrait) {
   .top-nav {
     flex-wrap: wrap;
     gap: 8px;
