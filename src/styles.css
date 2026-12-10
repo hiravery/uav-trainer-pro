@@ -775,7 +775,84 @@ input[type='range'] {
   transform: scale(0.95);
 }
 
+.virtual-stick {
+  position: relative;
+  width: 118px;
+  height: 118px;
+  border-radius: 50%;
+  border: 1px solid rgba(122, 141, 166, 0.32);
+  background: rgba(13, 20, 32, 0.58);
+  backdrop-filter: blur(8px);
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.virtual-stick-knob {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #fbbf24, #f5a623);
+  box-shadow: 0 4px 14px rgba(245, 166, 35, 0.45);
+  pointer-events: none;
+  transition: transform 0.04s linear;
+}
+
+.virtual-stick-label {
+  position: absolute;
+  bottom: -20px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: rgba(238, 243, 249, 0.75);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.fpv-interference {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 18;
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.14) 0px,
+      rgba(0, 0, 0, 0.25) 2px,
+      transparent 4px
+    );
+  animation: fpvStatic 0.12s steps(2) infinite;
+}
+
+.fpv-signal-warn {
+  position: absolute;
+  top: 78px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.82);
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+@keyframes fpvStatic {
+  0% { background-position: 0 0; }
+  100% { background-position: 0 12px; }
+}
+
 @media (max-width: 640px) {
+  .hud-btn {
+    padding: 6px 10px;
+    font-size: 0.76rem;
+    gap: 5px;
+  }
+
   .flight-hud-top {
     flex-direction: column;
     align-items: stretch;

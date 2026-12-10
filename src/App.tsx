@@ -29,7 +29,7 @@ import { PreflightChecks, PreflightHUD } from './ui/PreflightHUD';
 import { WorkbenchHUD } from './ui/WorkbenchHUD';
 
 export function App() {
-  const [tab, setTab] = useState<AppTab>('flight');
+  const [tab, setTab] = useState<AppTab>('workbench');
   const [modelReady, setModelReady] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [panelsHidden, setPanelsHidden] = useState(false);
@@ -177,10 +177,23 @@ export function App() {
   );
 
   const toggleFullscreen = useCallback(() => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().then(() => setIsFullscreen(true)).catch(() => {});
+    const el = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    if (!document.fullscreenElement && !doc.webkitFullscreenElement) {
+      const req = el.requestFullscreen
+        ? el.requestFullscreen({ navigationUI: 'hide' })
+        : el.webkitRequestFullscreen?.();
+      Promise.resolve(req).then(() => setIsFullscreen(true)).catch(() => {});
     } else {
-      document.exitFullscreen?.().then(() => setIsFullscreen(false)).catch(() => {});
+      const exit = document.exitFullscreen
+        ? document.exitFullscreen()
+        : doc.webkitExitFullscreen?.();
+      Promise.resolve(exit).then(() => setIsFullscreen(false)).catch(() => {});
     }
   }, []);
 
@@ -195,13 +208,6 @@ export function App() {
         </div>
 
         <nav className="tab-bar" aria-label="Разделы тренажёра">
-          <button
-            className={`tab-btn ${tab === 'flight' ? 'tab-btn-active' : ''}`}
-            onClick={() => switchTab('flight')}
-          >
-            <Gamepad2 size={16} aria-hidden="true" />
-            <span>Полёт</span>
-          </button>
           <button
             className={`tab-btn ${tab === 'workbench' ? 'tab-btn-active' : ''}`}
             onClick={() => switchTab('workbench')}
@@ -222,6 +228,13 @@ export function App() {
           >
             <ShieldCheck size={16} aria-hidden="true" />
             <span>3. Подготовка</span>
+          </button>
+          <button
+            className={`tab-btn ${tab === 'flight' ? 'tab-btn-active' : ''}`}
+            onClick={() => switchTab('flight')}
+          >
+            <Gamepad2 size={16} aria-hidden="true" />
+            <span>Полёт</span>
           </button>
         </nav>
 

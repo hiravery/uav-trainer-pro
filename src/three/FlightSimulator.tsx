@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Lock, RotateCcw, Target, Unlock } from 'lucide-react';
 import { assetUrl } from '../assetUrl';
 import { DroneAssembly } from './DroneAssembly';
@@ -112,6 +113,7 @@ function addTrainingCourse(scene: THREE.Scene) {
     beacon.position.set(0, 0.75, z);
     scene.add(beacon);
   }
+
   return gates;
 }
 
@@ -119,7 +121,29 @@ export function FlightSimulator() {
   const hostRef = useRef<HTMLDivElement>(null);
   const keyState = useRef(new Set<FlightKey>());
   const mouse = useRef({ yaw: 0, pitch: -0.05 });
+  const [isTouchDevice] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      'ontouchstart' in window ||
+      navigator.maxTouchPoints > 0
+    );
+  });
+  const [crashed, setCrashed] = useState(false);
+  const crashedRef = useRef(false);
+  const [mapLoaded, setMapLoaded] = useState(false);
+  const [mapProgress, setMapProgress] = useState(0);
+  const [timeOfDay, setTimeOfDay] = useState<'day' | 'evening' | 'night'>('day');
+  const timeOfDayRef = useRef<'day' | 'evening' | 'night'>('day');
+  const [windSpeed, setWindSpeed] = useState(0);
+  const windSpeedRef = useRef(0);
+  const [signalNoise, setSignalNoise] = useState(0);
   const touchLook = useRef<{ id: number; x: number; y: number } | null>(null);
+  const stickInput = useRef({ moveX: 0, moveY: 0, alt: 0, yaw: 0 });
+  const [leftKnob, setLeftKnob] = useState({ x: 0, y: 0 });
+  const [rightKnob, setRightKnob] = useState({ x: 0, y: 0 });
+  const leftStickTouchId = useRef<number | null>(null);
+  const rightStickTouchId = useRef<number | null>(null);
   const resetCourseRef = useRef<() => void>(() => undefined);
 
   const [active, setActive] = useState(true);
@@ -150,6 +174,8 @@ export function FlightSimulator() {
 
   const reset = useCallback(() => {
     setActive(false);
+    crashedRef.current = false;
+    setCrashed(false);
     setProgress(0);
     setTelemetry({ altitude: 0, speed: 0, battery: 100 });
     setNotice('Взлетай, пройди двое ворот и вернись на площадку');
@@ -162,12 +188,20 @@ export function FlightSimulator() {
   }, []);
 
   useEffect(() => {
+    timeOfDayRef.current = timeOfDay;
+  }, [timeOfDay]);
+
+  useEffect(() => {
+    windSpeedRef.current = windSpeed;
+  }, [windSpeed]);
+
+  useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x070b12);
-    scene.fog = new THREE.FogExp2(0x070b12, 0.011);
+    scene.background = new THREE.Color(0x87ceeb);
+    scene.fog = new THREE.FogExp2(0x9bd3f0, 0.0065);
 
     const camera = new THREE.PerspectiveCamera(72, host.clientWidth / Math.max(host.clientHeight, 1), 0.1, 300);
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -176,16 +210,108 @@ export function FlightSimulator() {
     renderer.shadowMap.enabled = true;
     host.appendChild(renderer.domElement);
 
-    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 0.9);
+    const hemi = new THREE.HemisphereLight(0xdff2ff, 0x3b4d3b, 0.85);
     scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfef3c7, 1.35);
+    const sun = new THREE.DirectionalLight(0xfff5e0, 1.25);
     sun.position.set(18, 32, 16);
     sun.castShadow = true;
     scene.add(sun);
 
     const gates = addTrainingCourse(scene);
+    const cityColliders: { mesh: THREE.Mesh; box: THREE.Box3 }[] = [];
+    const streetLights: THREE.PointLight[] = [];
+    const lampBulbs: THREE.MeshBasicMaterial[] = [];
+
+    // Add streetlamp glow points across the city avenues for night/evening mode
+    const lampMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+    lampBulbs.push(lampMat);
+    const lampCoords: [number, number][] = [
+      [-24, -20], [24, -20], [-24, 20], [24, 20],
+      [0, -36], [0, 36], [-36, 0], [36, 0]
+    ];
+    for (const [lx, lz] of lampCoords) {
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8), lampMat);
+      bulb.position.set(lx, 5.2, lz);
+      bulb.visible = false;
+      scene.add(bulb);
+
+      const pt = new THREE.PointLight(0xfde047, 0, 24, 1.6);
+      pt.position.set(lx, 5.0, lz);
+      scene.add(pt);
+      streetLights.push(pt);
+    }
+    const raycaster = new THREE.Raycaster();
+    const collisionDirs = [
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(-1, 0, 0),
+      new THREE.Vector3(0, 1, 0),
+      new THREE.Vector3(0, -1, 0),
+      new THREE.Vector3(0, 0, 1),
+      new THREE.Vector3(0, 0, -1)
+    ];
+
+    const gltfLoader = new GLTFLoader();
+    gltfLoader.load(
+      assetUrl('models/low_poly_city-pack.glb'),
+      (gltf) => {
+        const city = gltf.scene;
+        const rawBox = new THREE.Box3().setFromObject(city);
+        const rawSize = rawBox.getSize(new THREE.Vector3());
+        const maxSpan = Math.max(rawSize.x, rawSize.z, 1);
+        const targetSpan = 180;
+        const scale = targetSpan / maxSpan;
+        city.scale.setScalar(scale);
+
+        const scaledBox = new THREE.Box3().setFromObject(city);
+        const center = scaledBox.getCenter(new THREE.Vector3());
+        city.position.set(-center.x, -scaledBox.min.y - 0.06, -center.z);
+        city.updateMatrixWorld(true);
+
+        const buildingPalette = [0x64748b, 0x94a3b8, 0xcbd5e1, 0x60a5fa, 0xf59e0b, 0xe2e8f0];
+        let bColorIdx = 0;
+        city.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = false;
+            obj.receiveShadow = false;
+            const box = new THREE.Box3().setFromObject(obj);
+            cityColliders.push({ mesh: obj, box });
+
+            // Colorize untextured grey meshes based on name/size
+            const mat = obj.material as THREE.MeshStandardMaterial;
+            if (mat && !mat.map && mat.color) {
+              const name = (obj.name + ' ' + (mat.name || '')).toLowerCase();
+              const size = box.getSize(new THREE.Vector3());
+              const cloned = mat.clone();
+              if (name.includes('tree') || name.includes('pine') || name.includes('bush') || name.includes('leaf') || name.includes('grass')) {
+                cloned.color.setHex(0x22c55e);
+              } else if (name.includes('road') || name.includes('asphalt') || name.includes('street') || (size.y < 0.6 && size.x > 40)) {
+                cloned.color.setHex(0x334155);
+              } else if (name.includes('car') || name.includes('veh')) {
+                cloned.color.setHex(0xef4444);
+              } else if (size.y > 3) {
+                cloned.color.setHex(buildingPalette[bColorIdx % buildingPalette.length]);
+                bColorIdx += 1;
+              }
+              obj.material = cloned;
+            }
+          }
+        });
+        scene.add(city);
+        setMapProgress(100);
+        setMapLoaded(true);
+      },
+      (xhr) => {
+        if (xhr.total > 0) {
+          setMapProgress(Math.min(99, Math.round((xhr.loaded / xhr.total) * 100)));
+        }
+      },
+      (err) => {
+        console.warn('Could not load models/low_poly_city-pack.glb:', err);
+        setMapLoaded(true);
+      }
+    );
     const drone = new DroneAssembly();
-    drone.root.position.set(0, 0.35, 0);
+    drone.root.position.set(0, 18, 0);
     drone.root.scale.setScalar(2.2);
     scene.add(drone.root);
     drone.loadModel(assetUrl('models/drone.glb')).then(() => {
@@ -196,13 +322,13 @@ export function FlightSimulator() {
     droneLight.position.set(0, 2.5, 1.5);
     drone.root.add(droneLight);
 
-    const pos = new THREE.Vector3(0, 0.35, 0);
+    const pos = new THREE.Vector3(0, 18, 0);
     const vel = new THREE.Vector3();
     let passedGates = 0;
     let battery = 100;
 
     resetCourseRef.current = () => {
-      pos.set(0, 0.35, 0);
+      pos.set(0, 18, 0);
       vel.set(0, 0, 0);
       passedGates = 0;
       battery = 100;
@@ -262,6 +388,55 @@ export function FlightSimulator() {
       last = now;
 
       if (activeRef.current) {
+        // Update lighting & streetlamps for time of day
+        const tod = timeOfDayRef.current;
+        if (tod === 'day') {
+          (scene.background as THREE.Color).setHex(0x87ceeb);
+          (scene.fog as THREE.FogExp2).color.setHex(0x9bd3f0);
+          (scene.fog as THREE.FogExp2).density = 0.0065;
+          hemi.color.setHex(0xdff2ff);
+          hemi.groundColor.setHex(0x3b4d3b);
+          hemi.intensity = 0.85;
+          sun.color.setHex(0xfff5e0);
+          sun.intensity = 1.25;
+          for (const pt of streetLights) pt.intensity = 0;
+        } else if (tod === 'evening') {
+          (scene.background as THREE.Color).setHex(0xc2410c);
+          (scene.fog as THREE.FogExp2).color.setHex(0xea580c);
+          (scene.fog as THREE.FogExp2).density = 0.008;
+          hemi.color.setHex(0xfdba74);
+          hemi.groundColor.setHex(0x1e1b4b);
+          hemi.intensity = 0.65;
+          sun.color.setHex(0xffedd5);
+          sun.intensity = 0.95;
+          for (const pt of streetLights) pt.intensity = 1.2;
+        } else {
+          (scene.background as THREE.Color).setHex(0x050811);
+          (scene.fog as THREE.FogExp2).color.setHex(0x050811);
+          (scene.fog as THREE.FogExp2).density = 0.011;
+          hemi.color.setHex(0x1e293b);
+          hemi.groundColor.setHex(0x020617);
+          hemi.intensity = 0.35;
+          sun.color.setHex(0x60a5fa);
+          sun.intensity = 0.35;
+          for (const pt of streetLights) pt.intensity = 3.2;
+        }
+      }
+
+      if (crashedRef.current) {
+        vel.y -= 18 * dt;
+        vel.x *= Math.pow(0.25, dt);
+        vel.z *= Math.pow(0.25, dt);
+        pos.addScaledVector(vel, dt);
+        if (pos.y <= 0.35) {
+          pos.y = 0.35;
+          vel.set(0, 0, 0);
+        } else {
+          drone.root.rotation.x += 4.5 * dt;
+          drone.root.rotation.z += 3.2 * dt;
+        }
+        drone.root.position.copy(pos);
+      } else if (activeRef.current) {
         const forward = new THREE.Vector3(-Math.sin(mouse.current.yaw), 0, -Math.cos(mouse.current.yaw));
         const right = new THREE.Vector3(Math.cos(mouse.current.yaw), 0, -Math.sin(mouse.current.yaw));
         const accel = new THREE.Vector3();
@@ -273,7 +448,22 @@ export function FlightSimulator() {
         if (keyState.current.has('up')) accel.y += 1;
         if (keyState.current.has('down')) accel.y -= 1;
 
+        // Analog virtual stick inputs (mobile)
+        const s = stickInput.current;
+        if (Math.abs(s.moveY) > 0.05) accel.addScaledVector(forward, -s.moveY);
+        if (Math.abs(s.moveX) > 0.05) accel.addScaledVector(right, s.moveX);
+        if (Math.abs(s.alt) > 0.05) accel.y += -s.alt;
+        if (Math.abs(s.yaw) > 0.05) {
+          mouse.current.yaw -= s.yaw * 2.2 * dt;
+        }
+
         if (accel.lengthSq() > 0) accel.normalize().multiplyScalar(18 * dt);
+        // Apply stronger wind drift and extra battery drain when flying against the wind
+        const w = windSpeedRef.current;
+        const windVec = new THREE.Vector3(w * 0.85, 0, Math.sin(now * 0.0008) * w * 0.35);
+        if (w > 0) {
+          vel.addScaledVector(windVec, dt);
+        }
         vel.add(accel);
         vel.multiplyScalar(Math.pow(0.14, dt));
         pos.addScaledVector(vel, dt);
@@ -282,8 +472,38 @@ export function FlightSimulator() {
         pos.z = THREE.MathUtils.clamp(pos.z, -80, 80);
 
         drone.root.position.copy(pos);
-        drone.root.rotation.y = mouse.current.yaw;
-        battery = Math.max(0, battery - dt * (0.35 + vel.length() * 0.06));
+        drone.root.rotation.set(0, mouse.current.yaw, 0);
+        let headwindDrain = 0;
+        if (w > 0 && vel.lengthSq() > 0.1) {
+          const headwind = Math.max(0, -vel.clone().normalize().dot(windVec.clone().normalize()));
+          headwindDrain = w * 0.18 * headwind;
+        }
+        battery = Math.max(0, battery - dt * (0.35 + vel.length() * 0.06 + headwindDrain));
+
+        // Fast AABB pre-filter + triangle-accurate Raycaster only on nearby meshes
+        if (pos.y > 0.5 && cityColliders.length > 0) {
+          const nearbyMeshes: THREE.Mesh[] = [];
+          for (const item of cityColliders) {
+            if (item.box.distanceToPoint(pos) < 1.2) {
+              nearbyMeshes.push(item.mesh);
+            }
+          }
+          if (nearbyMeshes.length > 0) {
+            raycaster.far = 0.55;
+            for (const dir of collisionDirs) {
+              raycaster.set(pos, dir);
+              const hits = raycaster.intersectObjects(nearbyMeshes, false);
+              if (hits.length > 0) {
+                crashedRef.current = true;
+                setCrashed(true);
+                vel.multiplyScalar(0.2);
+                vel.y = -2.5;
+                setNotice('Столкновение со зданием! Нажмите «Перезапуск».');
+                break;
+              }
+            }
+          }
+        }
 
         // Spin propellers
         const props = (drone as unknown as { propNodes?: { obj: THREE.Object3D; dir: number; spinAxis: 'y' | 'z' }[] }).propNodes;
@@ -341,6 +561,9 @@ export function FlightSimulator() {
           speed: Number(vel.length().toFixed(1)),
           battery: Math.round(battery)
         });
+        const distFromHome = Math.hypot(pos.x, pos.z);
+        const noise = THREE.MathUtils.clamp((distFromHome - 45) / 40, 0, 1);
+        setSignalNoise(noise);
       }
 
       renderer.render(scene, camera);
@@ -360,16 +583,63 @@ export function FlightSimulator() {
     };
   }, [toggleShiftLock]);
 
-  const bindTouchKey = (key: FlightKey) => ({
-    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
-    onPointerDown: (e: React.PointerEvent) => {
-      e.preventDefault();
-      keyState.current.add(key);
-    },
-    onPointerUp: () => keyState.current.delete(key),
-    onPointerLeave: () => keyState.current.delete(key),
-    onPointerCancel: () => keyState.current.delete(key)
-  });
+  const updateStick = (
+    e: React.TouchEvent<HTMLDivElement>,
+    side: 'left' | 'right',
+    isStart: boolean
+  ) => {
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.38;
+
+    let touch: React.Touch | undefined;
+    const targetId = side === 'left' ? leftStickTouchId.current : rightStickTouchId.current;
+    if (isStart && targetId === null && e.changedTouches.length > 0) {
+      touch = e.changedTouches[0];
+      if (side === 'left') leftStickTouchId.current = touch.identifier;
+      else rightStickTouchId.current = touch.identifier;
+    } else if (targetId !== null) {
+      touch = Array.from(e.touches).find((t) => t.identifier === targetId);
+    }
+    if (!touch) return;
+
+    let dx = touch.clientX - cx;
+    let dy = touch.clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+    const nx = dx / maxR;
+    const ny = dy / maxR;
+
+    if (side === 'left') {
+      stickInput.current.moveX = nx;
+      stickInput.current.moveY = ny;
+      setLeftKnob({ x: dx, y: dy });
+    } else {
+      stickInput.current.yaw = nx;
+      stickInput.current.alt = ny;
+      setRightKnob({ x: dx, y: dy });
+    }
+  };
+
+  const resetStick = (e: React.TouchEvent<HTMLDivElement>, side: 'left' | 'right') => {
+    e.stopPropagation();
+    if (side === 'left') {
+      leftStickTouchId.current = null;
+      stickInput.current.moveX = 0;
+      stickInput.current.moveY = 0;
+      setLeftKnob({ x: 0, y: 0 });
+    } else {
+      rightStickTouchId.current = null;
+      stickInput.current.yaw = 0;
+      stickInput.current.alt = 0;
+      setRightKnob({ x: 0, y: 0 });
+    }
+  };
 
   return (
     <div
@@ -416,21 +686,84 @@ export function FlightSimulator() {
 
         <div className="hud-panel flight-notice">{notice}</div>
 
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        <div
+          style={{
+            display: 'flex',
+            gap: '8px',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'flex-end'
+          }}
+        >
+          <div
+            style={{
+              display: 'inline-flex',
+              gap: '3px',
+              padding: '3px',
+              alignItems: 'center',
+              height: '32px',
+              background: 'rgba(15, 23, 36, 0.84)',
+              border: '1px solid rgba(122, 141, 166, 0.25)',
+              borderRadius: '10px',
+              backdropFilter: 'blur(10px)'
+            }}
+          >
+            {(['day', 'evening', 'night'] as const).map((tod) => (
+              <button
+                key={tod}
+                type="button"
+                className={`hud-btn ${timeOfDay === tod ? 'primary' : ''}`}
+                style={{ padding: '2px 7px', fontSize: '0.68rem', height: '24px', borderRadius: '7px' }}
+                onClick={() => setTimeOfDay(tod)}
+              >
+                {tod === 'day' ? 'День' : tod === 'evening' ? 'Вечер' : 'Ночь'}
+              </button>
+            ))}
+          </div>
+
+          <div
+            style={{
+              display: 'inline-flex',
+              gap: '8px',
+              padding: '0 12px',
+              alignItems: 'center',
+              height: '38px',
+              background: 'rgba(15, 23, 36, 0.84)',
+              border: '1px solid rgba(122, 141, 166, 0.25)',
+              borderRadius: '12px',
+              backdropFilter: 'blur(10px)'
+            }}
+          >
+            <span style={{ fontSize: '0.76rem', opacity: 0.9, whiteSpace: 'nowrap' }}>
+              Ветер: <strong>{windSpeed}</strong> м/с
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={12}
+              step={1}
+              value={windSpeed}
+              onChange={(e) => setWindSpeed(Number(e.target.value))}
+              style={{ width: '76px', accentColor: '#f5a623', cursor: 'pointer' }}
+            />
+          </div>
+
           {!active ? (
             <button type="button" className="hud-btn primary" onClick={start}>
               <Target size={16} />
               Старт FPV
             </button>
           ) : (
-            <button
-              type="button"
-              className={`hud-btn ${locked ? 'active-lock' : ''}`}
-              onClick={toggleShiftLock}
-            >
-              {locked ? <Lock size={16} /> : <Unlock size={16} />}
-              {locked ? 'Shift Lock: ВКЛ' : 'Shift Lock: ВЫКЛ'}
-            </button>
+            !isTouchDevice && (
+              <button
+                type="button"
+                className={`hud-btn ${locked ? 'active-lock' : ''}`}
+                onClick={toggleShiftLock}
+              >
+                {locked ? <Lock size={16} /> : <Unlock size={16} />}
+                {locked ? 'Shift Lock: ВКЛ' : 'Shift Lock: ВЫКЛ'}
+              </button>
+            )
           )}
           <button type="button" className="hud-btn" onClick={reset} aria-label="Сбросить полёт">
             <RotateCcw size={16} />
@@ -439,21 +772,157 @@ export function FlightSimulator() {
         </div>
       </div>
 
-      {active && <div className="flight-crosshair" />}
-
-      {active && (
-        <div className="touch-controls">
-          <div className="touch-pad">
-            <div />
-            <button type="button" className="touch-btn" {...bindTouchKey('forward')}>W</button>
-            <div />
-            <button type="button" className="touch-btn" {...bindTouchKey('left')}>A</button>
-            <button type="button" className="touch-btn" {...bindTouchKey('back')}>S</button>
-            <button type="button" className="touch-btn" {...bindTouchKey('right')}>D</button>
+      {!mapLoaded && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'grid',
+            placeItems: 'center',
+            background: 'rgba(9, 14, 23, 0.82)',
+            backdropFilter: 'blur(6px)',
+            zIndex: 40
+          }}
+        >
+          <div
+            className="hud-panel"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '12px',
+              padding: '22px 28px',
+              minWidth: '240px',
+              textAlign: 'center'
+            }}
+          >
+            <strong style={{ fontSize: '1rem' }}>Загрузка карты города…</strong>
+            <div
+              style={{
+                width: '100%',
+                height: '6px',
+                borderRadius: '999px',
+                background: 'rgba(122, 141, 166, 0.25)',
+                overflow: 'hidden'
+              }}
+            >
+              <div
+                style={{
+                  width: `${mapProgress}%`,
+                  height: '100%',
+                  background: '#f5a623',
+                  transition: 'width 0.15s ease'
+                }}
+              />
+            </div>
+            <span style={{ fontSize: '0.82rem', opacity: 0.8 }}>{mapProgress}%</span>
           </div>
-          <div className="touch-alt-pad">
-            <button type="button" className="touch-btn" {...bindTouchKey('up')}>▲</button>
-            <button type="button" className="touch-btn" {...bindTouchKey('down')}>▼</button>
+        </div>
+      )}
+
+      {active && signalNoise > 0.05 && (
+        <div
+          className="fpv-interference"
+          style={{
+            opacity: signalNoise >= 0.98 ? 1 : signalNoise * 0.85,
+            backgroundColor: signalNoise >= 0.98 ? '#030508' : undefined
+          }}
+        >
+          {signalNoise >= 0.98 ? (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                display: 'grid',
+                placeItems: 'center',
+                textAlign: 'center',
+                padding: '20px'
+              }}
+            >
+              <div className="fpv-signal-warn" style={{ position: 'static', transform: 'none', fontSize: '0.95rem', padding: '12px 18px' }}>
+                ПОТЕРЯ ВИДЕОСИГНАЛА — ВЕРНИТЕСЬ БЛИЖЕ К СТАРТУ
+              </div>
+            </div>
+          ) : (
+            signalNoise > 0.35 && (
+              <div className="fpv-signal-warn">
+                СЛАБЫЙ СИГНАЛ ВИДЕО ({Math.round((1 - signalNoise) * 100)}%)
+              </div>
+            )
+          )}
+        </div>
+      )}
+
+      {active && !crashed && <div className="flight-crosshair" />}
+
+      {crashed && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'grid',
+            placeItems: 'center',
+            pointerEvents: 'none',
+            zIndex: 30
+          }}
+        >
+          <div
+            className="hud-panel"
+            style={{
+              pointerEvents: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '12px',
+              padding: '20px 26px',
+              textAlign: 'center',
+              borderColor: 'rgba(239, 68, 68, 0.55)'
+            }}
+          >
+            <strong style={{ fontSize: '1.1rem', color: '#f87171' }}>
+              Столкновение! Дрон упал
+            </strong>
+            <span style={{ fontSize: '0.88rem', opacity: 0.85 }}>
+              Перезапустите полёт, чтобы продолжить
+            </span>
+            <button type="button" className="hud-btn primary" onClick={reset}>
+              <RotateCcw size={16} />
+              Перезапуск
+            </button>
+          </div>
+        </div>
+      )}
+
+      {active && isTouchDevice && (
+        <div className="touch-controls">
+          <div
+            className="virtual-stick"
+            onContextMenu={(e) => e.preventDefault()}
+            onTouchStart={(e) => updateStick(e, 'left', true)}
+            onTouchMove={(e) => updateStick(e, 'left', false)}
+            onTouchEnd={(e) => resetStick(e, 'left')}
+            onTouchCancel={(e) => resetStick(e, 'left')}
+          >
+            <span className="virtual-stick-label">Движение</span>
+            <div
+              className="virtual-stick-knob"
+              style={{ transform: `translate(${leftKnob.x}px, ${leftKnob.y}px)` }}
+            />
+          </div>
+
+          <div
+            className="virtual-stick"
+            onContextMenu={(e) => e.preventDefault()}
+            onTouchStart={(e) => updateStick(e, 'right', true)}
+            onTouchMove={(e) => updateStick(e, 'right', false)}
+            onTouchEnd={(e) => resetStick(e, 'right')}
+            onTouchCancel={(e) => resetStick(e, 'right')}
+          >
+            <span className="virtual-stick-label">Высота / Поворот</span>
+            <div
+              className="virtual-stick-knob"
+              style={{ transform: `translate(${rightKnob.x}px, ${rightKnob.y}px)` }}
+            />
           </div>
         </div>
       )}
